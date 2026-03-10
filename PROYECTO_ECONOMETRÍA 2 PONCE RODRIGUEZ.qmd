@@ -1,0 +1,331 @@
+---
+title: "PROYECTO ECONOMETRÍA II"
+author: "Mariana Guadalupe Ponce Rodriguez"
+format: html
+editor: visual
+---
+
+# PROYECTO DE ECONOMETRÍA II
+
+# 1. INSTALACIÓN DE LIBRERIAS
+
+```{r}
+#CARGA DE PAQUETES
+library(quantmod)
+library(tseries)
+library(forecast)
+library(ggplot2)
+library(xts)
+library(zoo)
+```
+
+
+
+# 2. OBTENCIÓN DE DATOS.
+
+```{r}
+# Usaremos AMD
+ticker <- "AMD"
+getSymbols(ticker, src = "yahoo", from = "2022-01-01", auto.assign = TRUE)
+datos <- Ad(get(ticker)) # Precio Ajustado
+
+```
+
+```{r}
+getSymbols(
+  "AMD",
+  src  = "yahoo",
+  from = "2022-01-01",
+  to   = Sys.Date(),
+  auto.assign = TRUE
+)
+
+head(AMD)
+tail(AMD)
+
+precio_diario <- AMD$AMD.Adjusted
+
+precio_mensual <- to.monthly(
+  precio_diario,
+  indexAt = "lastof",
+  OHLC    = FALSE
+)
+
+summary(precio_mensual)
+```
+
+# PRECIO HISTORICO
+
+```{r}
+#GRAFICA DEL PRECIO HISTORICO
+plot(precio_mensual,
+     main = "Precio ajustado historico de AMD",
+     ylab = "USD",
+     col  = "darkblue",
+     lwd  = 2)
+```
+
+# 3. TRANSFORMACIONES
+
+```{r}
+rendimientos <- diff(log(datos)) # Log-rendimientos para estabilizar varianza
+rendimientos <- na.omit(rendimientos)
+
+#ROI LOGARITMICO
+rendimientos <- diff(log(precio_mensual))
+rendimientos <- na.omit(rendimientos)
+
+plot(rendimientos,
+     main = "Rendimientos mensuales de AMD",
+     col = "darkblue")
+abline(h = 0, lty = 2)
+#RENDIMIENTO PROMEDIO ESPERADO Y VOLATILIDAD MENSUAL
+mean(rendimientos)
+sd(rendimientos)
+#RENDIMIENTO ANUALIZADO APROXIMADO Y VOLATILIDAD ANUALIZADA
+mean(rendimientos) * 12
+sd(rendimientos) * sqrt(12)
+#HISTOGRAMA
+hist(as.numeric(rendimientos), breaks = 25,
+     main = "DISTRIBUCION DE RENDIMIENTOS",
+     xlab = "rendimiento mensual",
+     col  = "orange")
+
+#DESCOMPOSICION DE LA SERIE DE TIEMPO
+ls()
+length(precio_mensual)
+precio_ts <- ts(as.numeric(precio_mensual),
+                frequency = 12)
+
+descomposicion <- decompose(precio_ts, type = "multiplicative")
+plot(descomposicion)
+
+```
+
+# 4. ANÁLISIS DE ESTACIONARIEDAD
+
+```{r}
+# Requisito: Determinar si la serie es estacionaria antes de modelar.
+plot(datos, main = paste("Precio de", ticker), col = "darkgreen")
+plot(rendimientos, main = paste("Rendimientos de", ticker), col = "red")
+
+#PRUEBA DE DICKEY FULLER 
+library(tseries)
+ls()
+precio_ts <- ts(as.numeric(precio_mensual), frequency = 12)
+log_precio <- log(precio_ts)
+diff_log <- diff(log_precio)
+par(mfrow = c(2,1))
+
+# Prueba Dickey-Fuller Aumentada (ADF)
+# Si p-value < 0.05, es estacionaria.
+adf_test <- adf.test(rendimientos)
+print(adf_test)
+
+# Comprobar si el precio es estacionario 
+adf.test(precio_ts)
+
+#Comprobar si el log del precio es estacionario
+log_precio <- log(precio_ts)
+adf.test(log_precio)
+
+diff_log <- diff(log_precio)
+adf.test((diff_log))
+
+#RENDIMIENTOS CON DIFF LOG
+diff_log <- diff(log_precio)
+adf.test(na.omit(diff_log))
+
+par(mfrow = c(1,1))
+
+```
+
+# 5. ESTIMACIÓN DE TENDENCIA
+
+```{r}
+#Promedios Móviles
+# k se puede determinar por Regla de Sturges
+n <- length(datos)
+k_sturges <- round(1 + 3.322 * log10(n))
+ma_trend <- rollmean(datos, k = k_sturges, fill = NA)
+```
+
+# 6. IDENTIFICACIÓN DEL MODELO (ACF y PACF)
+
+```{r}
+
+par(mfrow = c(1,1))
+Acf(rendimientos, main = "ACF de Rendimientos AMD")
+Pacf(rendimientos, main = "PACF de Rendimientos AMD")
+par(mfrow = c(1,1))
+```
+
+# 7. MODELADO ARIMA
+
+```{r}
+# auto.arima busca el mejor modelo basado en AIC/BIC.
+modelo_final <- auto.arima(log(datos), stepwise = FALSE, approximation = FALSE, trace = TRUE)
+
+summary(modelo_final)
+```
+
+# 8. DIAGNÓSTICO
+
+```{r}
+# Verificar que los residuos sean ruido blanco.
+checkresiduals(modelo_final)
+
+```
+
+# 9. PRUEBA DE Ljung - Box
+
+```{r}
+Box.test(residuals(modelo_final), lag = 20, type = "Ljung-Box")
+
+```
+
+# PRONÓSTICO DE AMD A 30 DIAS
+
+```{r}
+library(forecast)
+library(ggplot2)
+library(magrittr) 
+```
+
+library(forecast) library(ggplot2) library(magrittr) \# Para facilitar el manejo de datos
+
+```{r}
+# Definir el número de pasos (h = 30 días)
+h_steps <- 30
+```
+
+```{r}
+# Realizar el pronóstico con el modelo ya ajustado 
+
+pronostico_AR <- forecast(modelo_final, h = h_steps)
+
+# 3. Crear el DataFrame para visualización (Equivalente al forecast_AR_df)
+# Extraemos las fechas futuras sumando días a la última fecha de la serie
+ult_fecha <- index(tail(AMD, 1))
+fechas_pronostico <- seq(ult_fecha + 1, by = "days", length.out = h_steps)
+
+forecast_AR_df <- data.frame(
+  Fecha = fechas_pronostico,
+  Pronostico_AR = as.numeric(pronostico_AR$mean)
+)
+
+#  Mostrar las primeras filas del pronóstico
+cat("\nPronóstico de 30 días con el modelo AR:\n")
+print(head(forecast_AR_df))
+
+#  Gráfica del pronóstico 
+
+plot(pronostico_AR, 
+     main = "Pronóstico a 30 días con el modelo Autorregresivo (AR)",
+     xlab = "Fecha / Tiempo", 
+     ylab = "Precio de Cierre (USD)",
+     fcol = "blue",       
+     shadecols = "lightblue"  
+)
+
+legend("topleft", 
+       legend = c("Serie Real/Ajuste", "Pronóstico AR (30 días)"), 
+       col = c("blue", "lightblue"), 
+       lty = 1, 
+       bty = "n")
+```
+
+#Cálculo de Errores para comparar modelos.
+
+```{r}
+# Función de métricas de error: MSE, RMSE y MAE
+
+calcular_errores <- function(y_real, y_pred) {
+  # Calculamos los residuos
+  residuos <- y_real - y_pred
+  
+  # Usamos na.rm = TRUE para que ignore los valores vacíos en el cálculo
+  mse  <- mean(residuos^2, na.rm = TRUE)    
+  rmse <- sqrt(mse)                         
+  mae  <- mean(abs(residuos), na.rm = TRUE) 
+  
+  return(list(mse = mse, rmse = rmse, mae = mae))
+}
+
+# Errores del modelo MA 
+
+y_real_ma <- na.omit(AMD$returns)
+y_pred_ma <- AMD$prediction_results[2:nrow(AMD)]
+
+errores_MA <- calcular_errores(y_real_ma, y_pred_ma)
+print(errores_MA)
+
+# Errores del modelo AR 
+y_real_ar <- na.omit(AMD$returns)
+y_pred_ar <- na.omit(AMD$AR_pred_returns)
+
+errores_AR <- calcular_errores(y_real_ar, y_pred_ar)
+print(errores_AR)
+
+#  Errores del modelo ARMA 
+y_real_arma <- AMD$Close
+y_pred_arma <- AMD$ARMA_pred
+
+errores_ARMA <- calcular_errores(y_real_arma, y_pred_arma)
+print(errores_ARMA)
+
+# Corrección para la tabla de errores
+y_real <- as.numeric(log(datos))
+y_pred_arima <- as.numeric(fitted(modelo_final))
+
+# Calcular errores para el modelo final
+errores_final <- calcular_errores(y_real, y_pred_arima)
+
+# Tabla resumen corregida
+errores_df <- data.frame(
+  Modelo = c('ARIMA Final (Auto)'),
+  MSE    = c(errores_final$mse),
+  RMSE   = c(errores_final$rmse),
+  MAE    = c(errores_final$mae)
+)
+print(errores_df)
+
+# --- SECCIÓN 11: CÁLCULO DE ERRORES (CORREGIDO) ---
+
+# 1. Definir función de métricas
+calcular_errores <- function(y_real, y_pred) {
+  # Sincronizar longitudes eliminando NAs
+  df_limpio <- na.omit(data.frame(real = as.numeric(y_real), pred = as.numeric(y_pred)))
+  
+  residuos <- df_limpio$real - df_limpio$pred
+  
+  mse  <- mean(residuos^2)    
+  rmse <- sqrt(mse)                         
+  mae  <- mean(abs(residuos)) 
+  
+  return(list(mse = mse, rmse = rmse, mae = mae))
+}
+
+# 2. Obtener valores ajustados (Fitted values) del modelo ARIMA
+
+y_real_log <- as.numeric(log(datos))
+y_pred_log <- as.numeric(fitted(modelo_final))
+
+# 3. Calcular errores
+metricas <- calcular_errores(y_real_log, y_pred_log)
+
+# Crear tabla de resultados finales
+tabla_errores <- data.frame(
+  Metrica = c("MSE (Error Cuadrático Medio)", "RMSE (Raíz del MSE)", "MAE (Error Absoluto Medio)"),
+  Valor = c(metricas$mse, metricas$rmse, metricas$mae)
+)
+
+print("TABLA DE RENDIMIENTO DEL MODELO")
+print(tabla_errores)
+
+```
+
+```{r}
+shapiro.test(residuals(modelo_final)) 
+# Si el p-value > 0.05, tus errores son normales
+```
